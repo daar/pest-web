@@ -1,0 +1,20 @@
+{
+    "name": "pest-web/playground",
+    "repositories": [
+        {
+            "type": "path",
+            "url": ".."
+        }
+    ],
+    "require-dev": {
+        "pestphp/pest": "^5.0",
+        "daar/pest-web": "*"
+    },
+    "config": {
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}

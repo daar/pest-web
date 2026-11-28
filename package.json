@@ -1,0 +1,11 @@
+{
+    "private": true,
+    "scripts": {
+        "build": "tailwindcss -i resources/css/dashboard.css -o resources/dashboard.css --minify",
+        "watch": "tailwindcss -i resources/css/dashboard.css -o resources/dashboard.css --watch"
+    },
+    "devDependencies": {
+        "@tailwindcss/cli": "4.3.5",
+        "tailwindcss": "4.3.5"
+    }
+}

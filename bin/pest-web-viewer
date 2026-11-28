@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+#
+# Starts (or restarts) the always-on pest-web viewer: one small Docker container that
+# serves the dashboard for the runs recorded by every app you name.
+#
+#   pest-web-viewer ~/code/shop ~/code/admin
+#
+# Each app needs daar/pest-web as a dev dependency; it records every Pest run to
+# <app>/storage/pest-web/runs/. The viewer shows the newest run of any of them at
+# http://localhost:8123 (PEST_WEB_PORT to change), and lists the others under "Recent runs".
+#
+# The container restarts with Docker, so this is a one-time setup. Run it again to change
+# the list of apps; `docker rm -f pest-web` removes it.
+
+set -euo pipefail
+
+[ $# -ge 1 ] || { echo "usage: ${0##*/} <app directory>..." >&2; exit 2; }
+
+SELF=$(readlink -f "${BASH_SOURCE[0]}")
+SOURCE="$(cd "$(dirname "$SELF")/.." && pwd)"
+PORT="${PEST_WEB_PORT:-8123}"
+NAME="${PEST_WEB_CONTAINER:-pest-web}"
+
+mounts=()
+for app in "$@"; do
+    app="$(cd "$app" && pwd)"
+    runs="$app/storage/pest-web/runs"
+    # Created here rather than by Docker, which would make it root-owned and unwritable for the app.
+    mkdir -p "$runs"
+    [ -f "$app/storage/pest-web/.gitignore" ] || printf '*\n' > "$app/storage/pest-web/.gitignore"
+    mounts+=(-v "$runs:/runs/$(basename "$app"):ro")
+done
+
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+docker run -d --name "$NAME" --restart unless-stopped \
+    -u "$(id -u):$(id -g)" \
+    -p "127.0.0.1:$PORT:8123" \
+    -e PEST_WEB_RUNS=/runs \
+    -v "$SOURCE:/app:ro" \
+    "${mounts[@]}" \
+    php:8.4-cli php -S 0.0.0.0:8123 /app/resources/server.php >/dev/null
+
+echo "pest-web viewer: http://localhost:$PORT  (watching: $*)"

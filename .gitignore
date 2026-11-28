@@ -1,0 +1,5 @@
+/vendor/
+/playground/vendor/
+/composer.lock
+/node_modules/
+/playground/storage/

@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+/* Only the dashboard uses Tailwind classes. */
+@source not "../../playground";
+@source not "../../vendor";
+@source not "../vendor";
+@source "../index.html";
+
+/* Classes that laravel.js's Shiki transformer adds at runtime. */
+@source inline("bg-transparent! truncate w-fit min-w-full inline-block w-full px-4 py-1 h-7 mr-6 even:bg-white odd:bg-white/2 even:dark:bg-white/2 odd:dark:bg-white/4 bg-rose-200! dark:bg-rose-900! text-neutral-500! dark:text-neutral-600! dark:text-white!");
+
+/* Copied from laravel/framework's exception renderer (resources/exceptions/renderer/styles.css), MIT. */
+body {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+}
+
+@media (prefers-color-scheme: dark) {
+    .shiki,
+    .shiki span {
+        color: var(--shiki-dark) !important;
+        font-style: var(--shiki-dark-font-style) !important;
+        font-weight: var(--shiki-dark-font-weight) !important;
+        text-decoration: var(--shiki-dark-text-decoration) !important;
+    }
+}

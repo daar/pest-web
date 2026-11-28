@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Pest</title>
+    <link id="favicon" rel="icon" type="image/svg+xml" href="">
+    <link rel="stylesheet" href="/dashboard.css">
+    <!-- Laravel's exception renderer bundle: Shiki highlighting + clipboard helper (MIT, see resources/vendor/laravel). -->
+    <script src="/laravel.js"></script>
+</head>
+<!--
+    Layout and Tailwind classes follow laravel/framework's exception renderer
+    (src/Illuminate/Foundation/resources/exceptions/renderer, MIT): layout, section-container, separator,
+    topbar, header, badge, request-url, trace, frame, frame-code, vendor-frames, empty-state, request-header.
+-->
+<body class="font-sans antialiased overflow-x-hidden bg-neutral-50 dark:bg-neutral-900 dark:text-white scheme-light-dark">
+<div class="min-h-dvh">
+    <section class="w-full max-w-7xl mx-auto p-4 sm:p-14 border-x border-dashed border-neutral-300 dark:border-white/[9%] px-6 py-0 sm:py-0">
+        <div id="topbar" class="flex items-center justify-between"></div>
+    </section>
+
+    <div class="h-0 w-full relative"><div class="absolute top-[-1px] left-0 right-0 bottom-0 border-t border-dashed border-neutral-300 dark:border-white/[9%]"></div></div>
+
+    <section class="w-full max-w-7xl mx-auto p-4 sm:p-14 border-x border-dashed border-neutral-300 dark:border-white/[9%] flex flex-col gap-8 py-0 sm:py-0">
+        <div id="header" class="flex flex-col pt-8 sm:pt-16 overflow-x-auto"></div>
+    </section>
+
+    <div class="h-0 w-full relative -mt-5 -z-10"><div class="absolute top-[-1px] left-0 right-0 bottom-0 border-t border-dashed border-neutral-300 dark:border-white/[9%]"></div></div>
+
+    <section class="w-full max-w-7xl mx-auto p-4 sm:p-14 border-x border-dashed border-neutral-300 dark:border-white/[9%] flex flex-col gap-8 pt-14">
+        <div id="failures"></div>
+        <div id="areas"></div>
+    </section>
+
+    <div class="h-0 w-full relative"><div class="absolute top-[-1px] left-0 right-0 bottom-0 border-t border-dashed border-neutral-300 dark:border-white/[9%]"></div></div>
+
+    <section class="w-full max-w-7xl mx-auto p-4 sm:p-14 border-x border-dashed border-neutral-300 dark:border-white/[9%] flex flex-col gap-12">
+        <div id="slowest"></div>
+        <div id="run"></div>
+        <div id="runs"></div>
+    </section>
+
+    <div class="h-0 w-full relative"><div class="absolute top-[-1px] left-0 right-0 bottom-0 border-t border-dashed border-neutral-300 dark:border-white/[9%]"></div></div>
+</div>
+
+<script>
+// Own scope: laravel.js already declares globals such as `$`.
+(() => {
+    // ---------------------------------------------------------------- helpers
+
+    // Builds DOM nodes; text always goes in via textContent.
+    function h(tag, props, ...children) {
+        const el = document.createElement(tag);
+        for (const [key, value] of Object.entries(props ?? {})) {
+            if (value == null || value === false) continue;
+            if (key === 'class') el.className = value;
+            else if (key === 'style') el.style.cssText = value;
+            else if (key === 'html') el.innerHTML = value; // only for Shiki output and the constant icons below
+            else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+            else el.setAttribute(key, value === true ? '' : value);
+        }
+        for (const child of children.flat(Infinity)) {
+            if (child == null || child === false || child === '') continue;
+            el.append(child instanceof Node ? child : String(child));
+        }
+        return el;
+    }
+    const $ = (id) => document.getElementById(id);
+    const cx = (...classes) => classes.filter(Boolean).join(' ');
+
+    // Icons copied from the renderer's components/icons/*.blade.php.
+    const ICONS = {
+        alert: '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M9.87466 7.8287L5.92654 0.549947C5.82917 0.369362 5.68068 0.221523 5.49966 0.124947C5.25374 -0.00665839 4.9658 -0.0358401 4.69847 0.0437494C4.43115 0.123339 4.20606 0.305262 4.07216 0.549947L0.124664 7.8287C0.0383472 7.98887 -0.00481098 8.16875 -0.000569449 8.35066C0.00367208 8.53256 0.0551674 8.71024 0.148856 8.86622C0.242546 9.0222 0.375205 9.15112 0.533798 9.24031C0.692391 9.32951 0.871462 9.37591 1.05341 9.37495H8.94591C9.12031 9.37495 9.29203 9.33202 9.44591 9.24995C9.56783 9.18524 9.67572 9.09703 9.76338 8.99041C9.85104 8.8838 9.91672 8.76088 9.95663 8.62876C9.99655 8.49663 10.0099 8.35791 9.99595 8.22059C9.98199 8.08328 9.94036 7.95009 9.87466 7.8287ZM4.99966 8.12495C4.87605 8.12495 4.75521 8.08829 4.65243 8.01962C4.54965 7.95094 4.46954 7.85333 4.42224 7.73912C4.37493 7.62492 4.36256 7.49925 4.38667 7.37802C4.41079 7.25678 4.47031 7.14541 4.55772 7.05801C4.64513 6.9706 4.75649 6.91107 4.87773 6.88696C4.99897 6.86284 5.12464 6.87522 5.23884 6.92252C5.35304 6.96983 5.45066 7.04993 5.51933 7.15272C5.58801 7.2555 5.62466 7.37633 5.62466 7.49995C5.62466 7.66571 5.55882 7.82468 5.44161 7.94189C5.3244 8.0591 5.16542 8.12495 4.99966 8.12495ZM5.62466 5.93745C5.62466 6.02033 5.59174 6.09981 5.53313 6.15842C5.47453 6.21702 5.39504 6.24995 5.31216 6.24995H4.68716C4.60428 6.24995 4.5248 6.21702 4.46619 6.15842C4.40759 6.09981 4.37466 6.02033 4.37466 5.93745V3.43745C4.37466 3.35457 4.40759 3.27508 4.46619 3.21648C4.5248 3.15787 4.60428 3.12495 4.68716 3.12495H5.31216C5.39504 3.12495 5.47453 3.15787 5.53313 3.21648C5.59174 3.27508 5.62466 3.35457 5.62466 3.43745V5.93745Z" fill="currentColor"/></svg>',
+        check: '<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>',
+        copy: '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4.25 4.25012V1.25012H10.75V7.75012H7.75M7.75 4.25012H1.25V10.7501H7.75V4.25012Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        expand: '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M8.75 8.25012L6 11.0001L3.25 8.25012" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.75 3.75012L6 1.00012L3.25 3.75012" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        collapse: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="12" viewBox="0 0 8 12" fill="none"><path d="M6.75 11.0001L4 8.25012L1.25 11.0001" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.75 1.50012L4 4.25012L1.25 1.50012" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        folder: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0.75 4.75V2.75C0.75 1.922 1.422 1.25 2.25 1.25H3.958C4.54 1.25 5.069 1.587 5.316 2.114L5.614 2.75" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.75 2.75H9.25C10.355 2.75 11.25 3.645 11.25 4.75V8.25C11.25 9.355 10.355 10.25 9.25 10.25H2.75C1.645 10.25 0.75 9.355 0.75 8.25V4.75C0.75 3.645 1.645 2.75 2.75 2.75Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        folderOpen: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M1.75 5.25V2.75C1.75 1.922 2.422 1.25 3.25 1.25H4.202C4.808 1.25 5.381 1.525 5.761 1.998L6.364 2.75H8.25C9.355 2.75 10.25 3.645 10.25 4.75V5.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.46801 5.25H9.53101C10.44 5.25 11.14 6.052 11.017 6.953L10.735 9.021C10.6 10.012 9.75301 10.751 8.75301 10.751H3.24601C2.24601 10.751 1.39901 10.012 1.26401 9.021L0.982011 6.953C0.859011 6.052 1.55901 5.25 2.46801 5.25Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        bang: '<svg width="2" height="10" viewBox="0 0 2 10" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M1.00006 6.3188C1.41416 6.3188 1.75006 5.98295 1.75006 5.56885V1.43115C1.75006 1.01705 1.41416 0.681152 1.00006 0.681152C0.585961 0.681152 0.250061 1.01705 0.250061 1.43115V5.56885C0.250061 5.98295 0.585961 6.3188 1.00006 6.3188Z" fill="currentColor"/><path d="M1.00006 9.41699C1.55235 9.41699 2.00007 8.96929 2.00007 8.41699C2.00007 7.86469 1.55235 7.41699 1.00006 7.41699C0.447781 7.41699 6.10352e-05 7.86469 6.10352e-05 8.41699C6.10352e-05 8.96929 0.447781 9.41699 1.00006 9.41699Z" fill="currentColor"/></svg>',
+    };
+    function icon(name, classes) {
+        const span = h('span', { html: ICONS[name] });
+        const svg = span.firstElementChild;
+        svg.setAttribute('class', classes);
+        return svg;
+    }
+
+    // components/badge.blade.php
+    const BADGE_BASE = 'inline-flex w-fit shrink-0 items-center justify-center gap-1 font-mono leading-3 uppercase transition-colors dark:border [&_svg]:size-2.5 h-6 min-w-5 rounded-md px-1.5 text-xs/none';
+    const BADGE_TYPES = {
+        default: { soft: 'bg-black/8 text-neutral-900 dark:border-neutral-700 dark:bg-white/10 dark:text-neutral-100', solid: 'bg-neutral-600 text-neutral-100 dark:border-neutral-500 dark:bg-neutral-600' },
+        success: { soft: 'bg-emerald-200 text-emerald-900 dark:border-emerald-600 dark:bg-emerald-900/70 dark:text-emerald-400', solid: 'bg-emerald-600 dark:border-emerald-500 dark:bg-emerald-600' },
+        primary: { soft: 'bg-blue-100 text-blue-900 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-300', solid: 'bg-blue-700 dark:border-blue-600 dark:bg-blue-700' },
+        error: { soft: 'bg-rose-200 text-rose-900 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-100 dark:[&_svg]:!text-white', solid: 'bg-rose-600 dark:border-rose-500 dark:bg-rose-600' },
+        alert: { soft: 'bg-amber-200 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300', solid: 'bg-amber-600 dark:border-amber-500 dark:bg-amber-600' },
+    };
+    const badge = (type, variant, ...children) => h('div', {
+        class: cx(BADGE_BASE, BADGE_TYPES[type][variant], variant === 'solid' && 'text-white dark:text-white [&_svg]:!text-white'),
+    }, ...children);
+
+    // The topbar's "Copy as Markdown" button, reused for every copy action.
+    const BUTTON = 'text-sm rounded-md border px-3 h-8 flex items-center gap-2 transition-colors duration-200 ease-in-out cursor-pointer shadow-xs text-neutral-600 dark:text-neutral-400 bg-white/5 border-neutral-200 hover:bg-neutral-100 dark:bg-white/5 dark:border-white/10 dark:hover:bg-white/10';
+    function copyButton(label, getText, classes = BUTTON) {
+        const text = h('span', {}, label);
+        const copyIcon = icon('copy', 'w-3 h-3');
+        const checkIcon = icon('check', 'w-3 h-3 text-emerald-500 hidden');
+        return h('button', {
+            type: 'button', class: classes,
+            onclick: async (event) => {
+                event.stopPropagation();
+                try {
+                    await window.copyToClipboard(await getText());
+                    copyIcon.classList.add('hidden'); checkIcon.classList.remove('hidden'); text.textContent = 'Copied to clipboard';
+                    setTimeout(() => { copyIcon.classList.remove('hidden'); checkIcon.classList.add('hidden'); text.textContent = label; }, 3000);
+                } catch (error) {
+                    console.error('Failed to copy: ', error);
+                }
+            },
+        }, copyIcon, checkIcon, text);
+    }
+
+    // components/section heading used by the trace card.
+    const card = (iconEl, title, aside, ...body) => h('div', { class: 'flex flex-col gap-2.5 bg-neutral-50 dark:bg-white/1 border border-neutral-200 dark:border-neutral-800 rounded-xl p-2.5 shadow-xs' },
+        h('div', { class: 'flex items-center gap-2.5 p-2' },
+            h('div', { class: 'bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-white/5 rounded-md w-6 h-6 flex items-center justify-center p-1' }, iconEl),
+            h('h3', { class: 'text-base font-semibold text-neutral-900 dark:text-white' }, title),
+            aside && h('div', { class: 'ml-auto flex items-center gap-2 text-sm text-neutral-500 dark:text-neutral-400' }, aside)),
+        h('div', { class: 'flex flex-col gap-1.5' }, ...body));
+
+    // components/frame.blade.php: a collapsible row with a dot and the chevrons button.
+    function frame({ open, onToggle, dot, content, body, hasBody = true }) {
+        return h('div', { class: cx('group rounded-lg border border-neutral-200 dark:border-white/10 overflow-hidden shadow-xs', open && 'dark:border-white/5') },
+            h('div', {
+                class: cx('flex h-11 items-center gap-3 bg-white pr-2.5 pl-4 overflow-x-auto dark:bg-white/3',
+                    hasBody && 'cursor-pointer hover:bg-white/50 dark:hover:bg-white/5 hover:[&_svg]:stroke-emerald-500',
+                    open ? 'dark:bg-white/5 rounded-t-lg' : 'dark:bg-white/3 rounded-lg'),
+                onclick: hasBody ? onToggle : null,
+            },
+                h('div', { class: 'flex size-3 items-center justify-center flex-shrink-0' }, h('div', { class: cx('size-2 rounded-full', dot) })),
+                h('div', { class: 'flex flex-1 items-center justify-between gap-6 min-w-0' }, content),
+                hasBody && h('div', { class: 'flex-shrink-0' },
+                    h('button', {
+                        type: 'button',
+                        class: cx('flex h-6 w-6 cursor-pointer items-center justify-center rounded-md dark:border dark:border-white/8 group-hover:text-blue-500 group-hover:dark:text-emerald-500',
+                            open ? 'text-blue-500 dark:text-emerald-500 dark:bg-white/5' : 'text-neutral-500 dark:text-neutral-500 dark:bg-white/3'),
+                    }, icon(open ? 'collapse' : 'expand', ''))),
+            ),
+            open && body);
+    }
+
+    // components/file-with-line.blade.php
+    const fileWithLine = (file, line, classes = '', direction = 'ltr') => h('div', { class: cx('truncate font-mono text-xs text-neutral-500 dark:text-neutral-400', classes), dir: direction },
+        h('span', { title: line ? `${file}:${line}` : file }, file, line ? h('span', { class: 'text-neutral-500' }, `:${line}`) : null));
+
+    // components/syntax-highlight.blade.php, via the renderer's own window.highlight (Shiki).
+    function syntax(code, { truncate = false, editor = false, startingLine = 1, highlightedLine = null, classes = '' } = {}) {
+        if (window.highlight) {
+            try { return h('div', { class: classes, html: window.highlight(code, 'php', truncate, editor, startingLine, highlightedLine) }); } catch (error) { /* fall back below */ }
+        }
+        const lines = code.split('\n');
+        return h('div', { class: classes }, h('pre', { class: truncate ? 'truncate' : '' }, h('code', {}, editor
+            ? lines.map((line, index) => h('span', { class: cx('block px-4 py-1 h-7 even:bg-white odd:bg-white/2 even:dark:bg-white/2 odd:dark:bg-white/4', highlightedLine === index && 'bg-rose-200! dark:bg-rose-900!') },
+                h('span', { class: cx('mr-6 text-neutral-500! dark:text-neutral-600!', highlightedLine === index && 'dark:text-white!') }, startingLine + index), line))
+            : code)));
+    }
+
+    // components/empty-state.blade.php
+    const emptyState = (message) => h('div', { class: 'bg-white/[2%] border border-neutral-200 dark:border-neutral-800 rounded-md w-full p-5 uppercase text-sm text-center font-mono shadow-xs text-neutral-600 dark:text-neutral-400' },
+        h('span', { class: 'text-neutral-400 dark:text-neutral-600' }, '// '), message);
+
+    // components/request-header.blade.php: dotted key/value rows.
+    const keyValues = (title, rows, empty, uppercase = true) => h('div', { class: 'flex flex-col gap-3' },
+        h('h2', { class: 'text-lg font-semibold text-neutral-900 dark:text-white' }, title),
+        h('div', { class: 'flex flex-col' }, rows.length ? rows.map(([key, value, valueClass]) =>
+            h('div', { class: 'flex max-w-full items-baseline gap-2 h-10 text-sm font-mono' },
+                h('div', { class: cx(uppercase && 'uppercase', 'text-neutral-500 dark:text-neutral-400 shrink-0 max-w-[75%] truncate') }, key),
+                h('div', { class: 'min-w-6 grow h-3 border-b-2 border-dotted border-neutral-300 dark:border-white/20' }),
+                h('div', { class: cx('truncate text-neutral-900 dark:text-white', valueClass) }, value))) : emptyState(empty)));
+
+    // ---------------------------------------------------------------- state: replay of the server's event log
+
+    const BUCKET = { passed: 'passed', failed: 'failed', errored: 'failed', skipped: 'skipped', todo: 'skipped', incomplete: 'skipped', pending: 'pending' };
+    const newRun = (runId = null) => ({ runId, offset: 0, status: 'waiting', app: null, startedAt: null, finishedAt: null, exitCode: null, pest: null, php: null, tests: new Map(), current: null });
+    // ?run=<id> pins one run; without it the page follows the newest run.
+    const PINNED = new URLSearchParams(location.search).get('run');
+    const withRun = (url) => PINNED ? `${url}${url.includes('?') ? '&' : '?'}run=${encodeURIComponent(PINNED)}` : url;
+    let runs = [];
+    let run = newRun();
+    let connected = false;
+    const ui = { openFailures: new Set(), openTraces: new Set(), openAreas: new Set(), failuresKey: '' };
+
+    function apply(event) {
+        switch (event.type) {
+            case 'start':
+                // --parallel workers each announce their own batch: merge them into one run.
+                if (run.status !== 'finished') run.status = 'running';
+                Object.assign(run, { startedAt: Math.min(run.startedAt ?? Infinity, event.startedAt), app: run.app ?? event.app, pest: event.pest, php: event.php });
+                for (const test of event.tests) if (!run.tests.has(test.id)) run.tests.set(test.id, { ...test, status: 'pending', duration: null, message: null, failure: null });
+                break;
+            case 'prepared':
+                run.current = event.id;
+                break;
+            case 'result': {
+                const previous = run.tests.get(event.test.id) ?? event.test;
+                run.tests.set(event.test.id, { ...previous, status: event.status, duration: event.duration, message: event.message, failure: event.failure });
+                if (run.current === event.test.id) run.current = null;
+                // The first failure opens by itself, like the renderer's main frame.
+                if (BUCKET[event.status] === 'failed' && ![...run.tests.values()].some((t) => t.id !== event.test.id && BUCKET[t.status] === 'failed')) ui.openFailures.add(event.test.id);
+                break;
+            }
+            case 'end':
+                Object.assign(run, { status: 'finished', finishedAt: event.finishedAt, exitCode: event.exitCode, current: null });
+                break;
+        }
+    }
+
+    async function poll() {
+        let delay = 1500;
+        try {
+            const response = await fetch(withRun(`/events?from=${run.offset}`), { cache: 'no-store' });
+            const runId = response.headers.get('X-Run-Id');
+            connected = true;
+            if (runId !== run.runId) {
+                // A new `pest --web` run: start over from the top of its log.
+                run = newRun(runId);
+                ui.openFailures.clear(); ui.openTraces.clear(); ui.openAreas.clear(); ui.failuresKey = '';
+                delay = 0;
+            } else {
+                const text = await response.text();
+                run.offset = Number(response.headers.get('X-Next-Offset'));
+                for (const line of text.split('\n')) if (line) apply(JSON.parse(line));
+                delay = run.status === 'finished' ? 1500 : 300;
+            }
+        } catch (error) {
+            connected = false;
+        }
+        render();
+        setTimeout(poll, delay);
+    }
+
+    // ---------------------------------------------------------------- numbers
+
+    function stats(tests) {
+        const c = { total: 0, passed: 0, failed: 0, skipped: 0, pending: 0, duration: 0 };
+        for (const t of tests) { c.total++; c[BUCKET[t.status]]++; c.duration += t.duration ?? 0; }
+        c.done = c.total - c.pending;
+        c.pct = c.total ? Math.floor(c.done / c.total * 100) : 0;
+        return c;
+    }
+    const pad = (n) => String(n).padStart(2, '0');
+    const clock = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
+    const dur = (ms) => ms == null ? '' : ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`;
+    const base = (file) => file.split('/').pop();
+    const isFailure = (t) => BUCKET[t.status] === 'failed';
+    const shellQuote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+    const regexQuote = (s) => s.replace(/[.\\+*?[^\]$(){}=!<>|:#\/-]/g, '\\$&');
+    const rerun = (t) => `vendor/bin/pest ${t.file} --filter=${shellQuote(regexQuote(t.filter))}`;
+    // Copies always describe the run on screen, even while following the latest one.
+    const fetchText = (url) => fetch(`${url}${url.includes('?') ? '&' : '?'}run=${encodeURIComponent(run.runId ?? '')}`, { cache: 'no-store' }).then((r) => r.text());
+    const appName = () => run.app ? run.app.split('/').pop() : null;
+    const timing = () => {
+        const c = stats(run.tests.values());
+        const elapsed = run.startedAt ? (run.finishedAt ?? Date.now()) - run.startedAt : 0;
+        const eta = run.status === 'finished' ? 0 : c.done ? elapsed / c.done * (c.total - c.done) : null;
+        return { c, elapsed, eta };
+    };
+    const outcome = (c) => run.status === 'finished' ? (c.failed ? 'failed' : 'passed') : run.status === 'running' && c.failed ? 'failing' : run.status;
+
+    function progressBar(c, classes) {
+        const width = (n) => `width:${c.total ? n / c.total * 100 : 0}%`;
+        return h('div', { class: cx('flex overflow-hidden rounded-full bg-neutral-200 dark:bg-white/10', classes) },
+            h('div', { class: 'h-full bg-emerald-500 transition-[width] duration-300', style: width(c.passed) }),
+            h('div', { class: 'h-full bg-rose-500 transition-[width] duration-300', style: width(c.failed) }),
+            h('div', { class: 'h-full bg-amber-500 transition-[width] duration-300', style: width(c.skipped) }));
+    }
+
+    // ---------------------------------------------------------------- sections
+
+    // components/topbar.blade.php
+    function renderTopbar() {
+        const { c } = timing();
+        const state = outcome(c);
+        const square = { failed: 'bg-rose-500', failing: 'bg-rose-500', passed: 'bg-emerald-500', running: 'bg-blue-500', waiting: 'bg-neutral-400' }[state];
+        const title = { failed: 'Tests failed', failing: 'Running tests', passed: 'Tests passed', running: 'Running tests', waiting: 'Waiting for tests' }[state];
+        document.title = [`${c.done}/${c.total}`, appName(), title, 'Pest'].filter(Boolean).join(' · ');
+
+        // Rebuild only when the state changes, so the copy buttons keep their "Copied" feedback.
+        if (ui.topbarState === state + appName()) return;
+        ui.topbarState = state + appName();
+
+        $('topbar').replaceChildren(
+            h('div', { class: 'flex items-center gap-2 h-[56px]' },
+                h('div', { class: cx('w-[18px] h-[18px] flex items-center justify-center rounded-md', square) },
+                    state === 'passed' ? icon('check', 'w-3 h-3 text-white') : state === 'running' ? h('div', { class: 'size-1.5 rounded-full bg-white animate-pulse' }) : icon('bang', 'text-white')),
+                h('div', { class: 'font-medium text-sm text-neutral-900 dark:text-white' }, ['Pest', appName(), title].filter(Boolean).join(' · '))),
+            h('div', { class: 'flex items-center gap-2' },
+                copyButton('Copy as Markdown', () => fetchText('/failures.md')),
+                copyButton('Copy as JSON', () => fetchText('/results.json?failed=1'))));
+
+        const colour = { failed: '%23f43f5e', failing: '%23f43f5e', passed: '%2310b981', running: '%233b82f6', waiting: '%23a3a3a3' }[state];
+        $('favicon').href = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='${colour}'/%3E%3C/svg%3E`;
+    }
+
+    // components/header.blade.php + request-url.blade.php
+    function renderHeader() {
+        const { c, elapsed, eta } = timing();
+        const state = outcome(c);
+        const current = run.current && run.tests.get(run.current);
+        const firstFailure = [...run.tests.values()].find(isFailure);
+
+        const heading = {
+            waiting: connected ? 'Waiting for tests' : 'Server not reachable',
+            running: 'Running tests',
+            failing: `${c.failed} ${c.failed === 1 ? 'test is' : 'tests are'} failing`,
+            failed: `${c.failed} ${c.failed === 1 ? 'test' : 'tests'} failed`,
+            passed: `All ${c.passed} tests passed`,
+        }[state];
+        const message = run.status === 'waiting'
+            ? (connected ? 'No run recorded yet. Results appear here as soon as Pest runs a test.' : 'Start a run with `vendor/bin/pest --web`; this page reconnects by itself.')
+            : run.status === 'finished'
+                ? `${c.total} tests finished in ${clock(elapsed)}${run.exitCode == null ? '' : ` with exit code ${run.exitCode}`}.`
+                : `${c.done} of ${c.total} tests finished in ${clock(elapsed)}${eta == null ? '' : `, about ${clock(eta)} remaining`}.`;
+
+        const statusBadge = {
+            waiting: badge('default', 'soft', 'Waiting'),
+            running: badge('primary', 'soft', 'Running'),
+            failing: badge('error', 'soft', icon('alert', 'w-2.5 h-2.5'), 'Failing'),
+            failed: badge('error', 'solid', run.exitCode == null ? 'Failed' : `Exit ${run.exitCode}`),
+            passed: badge('success', 'solid', icon('check', 'w-2.5 h-2.5'), 'Passed'),
+        }[state];
+
+        $('header').replaceChildren(
+            h('div', { class: 'flex flex-col gap-5 mb-8' },
+                h('h1', { class: 'text-3xl font-semibold text-neutral-950 dark:text-white' }, heading),
+                firstFailure?.failure?.file
+                    ? fileWithLine(firstFailure.failure.file, firstFailure.failure.line, '-mt-3 text-xs')
+                    : fileWithLine(current ? current.file : 'vendor/bin/pest --web', null, '-mt-3 text-xs'),
+                h('p', { class: 'text-xl font-light text-neutral-800 dark:text-neutral-300' }, message)),
+            h('div', { class: 'flex flex-wrap items-start gap-2 mb-8 sm:mb-16' },
+                h('div', { class: 'bg-white dark:bg-white/[3%] border border-neutral-200 dark:border-white/10 divide-x divide-neutral-200 dark:divide-white/10 rounded-md shadow-xs flex items-center gap-0.5' },
+                    h('div', { class: 'flex items-center gap-1.5 h-6 px-[6px] font-mono text-[13px]' },
+                        h('span', { class: 'text-neutral-400 dark:text-neutral-500' }, 'PEST'), h('span', { class: 'text-neutral-500 dark:text-neutral-300' }, run.pest ?? '–')),
+                    h('div', { class: 'flex items-center gap-1.5 h-6 px-[6px] font-mono text-[13px]' },
+                        h('span', { class: 'text-neutral-400 dark:text-neutral-500' }, 'PHP'), h('span', { class: 'text-neutral-500 dark:text-neutral-300' }, run.php ?? '–'))),
+                statusBadge,
+                badge('success', 'soft', `${c.passed} passed`),
+                c.failed ? badge('error', 'soft', `${c.failed} failed`) : null,
+                c.skipped ? badge('alert', 'soft', `${c.skipped} skipped`) : null,
+                c.pending ? badge('default', 'soft', `${c.pending} pending`) : null),
+
+            // The request-url bar, showing the run's progress instead of the URL.
+            h('div', { class: 'relative z-50 bg-white dark:bg-[#1a1a1a] border border-neutral-200 dark:border-white/10 rounded-lg flex items-center justify-between h-10 px-2 shadow-xs' },
+                h('div', { class: 'flex items-center gap-3 w-full min-w-0' },
+                    badge(c.failed ? 'error' : run.status === 'finished' ? 'success' : 'primary', 'solid', `${c.pct}%`),
+                    progressBar(c, 'h-1.5 w-24 sm:w-56 shrink-0'),
+                    h('div', { class: 'flex-1 text-sm font-light truncate text-neutral-950 dark:text-white' },
+                        current ? [h('span', { class: 'text-neutral-500' }, `${current.file} › `), current.name]
+                            : run.status === 'finished' ? h('span', { class: 'text-neutral-500' }, 'Run complete') : ''),
+                    h('div', { class: 'shrink-0 font-mono text-xs text-neutral-500 dark:text-neutral-400' },
+                        `${c.done}/${c.total}`, h('span', { class: 'hidden sm:inline' }, ` · ${clock(elapsed)} elapsed · ETA ${eta == null ? '--:--:--' : clock(eta)}`)))));
+    }
+
+    // components/trace.blade.php, with one frame per failing test.
+    function renderFailures() {
+        const failures = [...run.tests.values()].filter(isFailure);
+        // Rebuild only when something changed, so Shiki runs once and text selections survive polling.
+        const key = [run.runId, run.status, failures.map((t) => t.id).join('|'), [...ui.openFailures].join('|'), [...ui.openTraces].join('|')].join('#');
+        if (key === ui.failuresKey) return;
+        ui.failuresKey = key;
+
+        const toggle = (set, id) => () => { set.has(id) ? set.delete(id) : set.add(id); render(); };
+
+        $('failures').replaceChildren(card(
+            icon('alert', 'w-2.5 h-2.5 text-blue-500 dark:text-emerald-500'),
+            'Test failures',
+            failures.length ? `${failures.length} ${failures.length === 1 ? 'failure' : 'failures'}` : null,
+            failures.length ? failures.map((t) => {
+                const f = t.failure ?? {};
+                const open = ui.openFailures.has(t.id);
+                const frames = (f.trace ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+                const appFrames = frames.filter((line) => !line.includes('vendor/'));
+                const vendorFrames = frames.filter((line) => line.includes('vendor/'));
+                const traceOpen = ui.openTraces.has(t.id);
+
+                return frame({
+                    open,
+                    onToggle: toggle(ui.openFailures, t.id),
+                    dot: open ? 'bg-rose-500 dark:bg-neutral-400' : 'bg-rose-200 dark:bg-neutral-700',
+                    content: [
+                        h('div', { class: 'flex items-center gap-3 min-w-0' },
+                            badge('error', t.status === 'errored' ? 'solid' : 'soft', t.status === 'errored' ? 'Error' : 'Failed'),
+                            h('div', { class: 'truncate font-mono text-xs text-neutral-900 dark:text-white', title: t.name }, t.name)),
+                        fileWithLine(f.file ?? t.file, f.line, '', 'rtl'),
+                    ],
+                    body: h('div', { class: 'rounded-b-lg border-t border-neutral-100 dark:border-white/10 bg-neutral-50 dark:bg-neutral-900' },
+                        // A small version of header.blade.php for the failure itself.
+                        h('div', { class: 'flex flex-col gap-4 p-5' },
+                            h('div', { class: 'flex flex-wrap items-center justify-between gap-3' },
+                                h('div', { class: 'text-lg font-semibold text-neutral-950 dark:text-white break-all' }, f.class ?? 'Failure'),
+                                h('div', { class: 'flex items-center gap-2' },
+                                    copyButton('Copy as Markdown', () => fetchText(`/failures.md?id=${encodeURIComponent(t.id)}`)),
+                                    copyButton('Copy re-run command', () => rerun(t)))),
+                            h('p', { class: 'text-base font-light whitespace-pre-wrap break-words text-neutral-800 dark:text-neutral-300' }, f.message || '(no message)'),
+                            h('div', { class: 'flex flex-wrap items-center gap-2' },
+                                badge('default', 'soft', base(t.file)),
+                                t.duration != null ? badge('default', 'soft', dur(t.duration)) : null)),
+
+                        // Comparison diff, styled like the request-body block.
+                        f.diff ? h('div', { class: 'mx-5 mb-5 rounded-lg border border-neutral-200 dark:border-white/10 bg-white dark:bg-white/3 overflow-x-auto shadow-xs' },
+                            h('pre', { class: 'p-4 font-mono text-xs leading-6' }, f.diff.trim().split('\n').map((line) =>
+                                h('div', { class: /^\+(?!\+\+)/.test(line) ? 'text-emerald-600 dark:text-emerald-400' : /^-(?!--)/.test(line) ? 'text-rose-600 dark:text-rose-400' : 'text-neutral-500' }, line || ' ')))) : null,
+
+                        // components/frame-code.blade.php
+                        f.snippet?.length ? h('div', { class: 'text-sm border-t border-neutral-100 dark:border-white/10' },
+                            syntax(f.snippet.map(([, code]) => code).join('\n'), {
+                                editor: true,
+                                startingLine: f.snippet[0][0],
+                                highlightedLine: f.snippet.findIndex(([n]) => n === f.line),
+                                classes: 'overflow-x-auto',
+                            })) : null,
+
+                        // components/vendor-frames.blade.php for the stack trace.
+                        frames.length ? h('div', { class: 'p-2.5 border-t border-neutral-100 dark:border-white/10' },
+                            h('div', {
+                                class: cx('group rounded-lg border border-neutral-200 dark:border-white/5',
+                                    traceOpen ? 'bg-white dark:bg-white/5 shadow-xs' : 'border-dashed border-neutral-300 bg-neutral-50 opacity-90 dark:border-white/10 dark:bg-white/1'),
+                            },
+                                h('div', { class: 'flex h-11 cursor-pointer items-center gap-3 rounded-lg pr-2.5 pl-4 hover:bg-white/50 dark:hover:bg-white/2', onclick: toggle(ui.openTraces, t.id) },
+                                    traceOpen ? icon('folderOpen', 'w-3 h-3 text-blue-500 dark:text-emerald-500') : icon('folder', 'w-3 h-3 text-neutral-400'),
+                                    h('div', { class: 'flex-1 font-mono text-xs leading-3 text-neutral-900 dark:text-neutral-400' },
+                                        `${frames.length} stack ${frames.length === 1 ? 'frame' : 'frames'}`, vendorFrames.length ? h('span', { class: 'text-neutral-500' }, ` (${vendorFrames.length} vendor)`) : null),
+                                    h('button', {
+                                        type: 'button',
+                                        class: cx('flex h-6 w-6 cursor-pointer items-center justify-center rounded-md dark:border dark:border-white/8 group-hover:text-blue-500 group-hover:dark:text-emerald-500',
+                                            traceOpen ? 'text-blue-500 dark:text-emerald-500 dark:bg-white/5' : 'text-neutral-500 dark:text-neutral-500 dark:bg-white/3'),
+                                    }, icon(traceOpen ? 'collapse' : 'expand', ''))),
+                                traceOpen && h('div', { class: 'flex flex-col rounded-b-lg divide-y divide-neutral-200 border-t border-neutral-200 dark:divide-white/5 dark:border-white/5' },
+                                    [...appFrames, ...vendorFrames].map((line) => {
+                                        const [, file, number] = line.match(/^(.*?)(?::(\d+))?$/);
+                                        return h('div', { class: 'grid gap-3 p-4 bg-neutral-50 dark:bg-transparent overflow-x-auto rounded-lg' },
+                                            fileWithLine(file, number, 'text-xs'));
+                                    })))) : null),
+                });
+            }) : emptyState(run.status === 'finished' ? 'No failures' : run.status === 'waiting' ? 'Waiting for tests' : 'No failures so far')));
+    }
+
+    // Test progress per directory, as frames whose body lists the tests.
+    function renderAreas() {
+        const areas = new Map();
+        for (const t of run.tests.values()) {
+            if (!areas.has(t.area)) areas.set(t.area, []);
+            areas.get(t.area).push(t);
+        }
+        const currentArea = run.current && run.tests.get(run.current)?.area;
+
+        $('areas').replaceChildren(card(
+            icon('folderOpen', 'w-2.5 h-2.5 text-blue-500 dark:text-emerald-500'),
+            'Test progress by area',
+            areas.size ? `${areas.size} ${areas.size === 1 ? 'area' : 'areas'}` : null,
+            areas.size ? [...areas].map(([area, tests]) => {
+                const c = stats(tests);
+                const open = ui.openAreas.has(area);
+                const failingFiles = [...new Set(tests.filter(isFailure).map((t) => base(t.file)))];
+                const dot = c.failed ? 'bg-rose-500' : area === currentArea ? 'bg-blue-500 animate-pulse' : c.pending === 0 ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-700';
+
+                return frame({
+                    open,
+                    onToggle: () => { open ? ui.openAreas.delete(area) : ui.openAreas.add(area); render(); },
+                    dot,
+                    content: [
+                        h('div', { class: 'flex items-center gap-4 min-w-0 flex-1' },
+                            h('div', { class: 'w-28 sm:w-44 shrink-0 truncate font-mono text-xs text-neutral-900 dark:text-white', title: area }, area),
+                            progressBar(c, 'h-1.5 w-24 sm:w-48 lg:w-72 shrink-0'),
+                            h('div', { class: 'w-10 shrink-0 text-right font-mono text-xs text-neutral-500 dark:text-neutral-400' }, `${c.pct}%`),
+                            h('div', { class: 'hidden md:flex items-center gap-1.5 shrink-0' },
+                                badge('success', 'soft', `${c.passed} passed`),
+                                c.failed ? badge('error', 'soft', `${c.failed} failed`) : null,
+                                c.skipped ? badge('alert', 'soft', `${c.skipped} skipped`) : null),
+                            failingFiles.length ? h('div', { class: 'hidden lg:block truncate font-mono text-xs text-rose-500' }, failingFiles.join(', ')) : null),
+                        h('div', { class: 'shrink-0 font-mono text-xs text-neutral-500 dark:text-neutral-400' }, `${c.done}/${c.total} · ${dur(c.duration) || '0ms'}`),
+                    ],
+                    // Rows styled like the frame-code editor lines.
+                    body: h('div', { class: 'text-sm rounded-b-lg bg-neutral-50 border-t border-neutral-100 dark:bg-neutral-900 dark:border-white/10' },
+                        tests.map((t) => {
+                            const bucket = BUCKET[t.status];
+                            const glyph = { passed: '✓', failed: '✕', skipped: '–', pending: t.id === run.current ? '▸' : '·' }[bucket];
+                            return h('div', {
+                                class: cx('flex items-center gap-4 px-4 h-7 font-mono text-xs even:bg-white odd:bg-white/2 even:dark:bg-white/2 odd:dark:bg-white/4',
+                                    bucket === 'failed' && 'bg-rose-200! dark:bg-rose-900! cursor-pointer'),
+                                onclick: bucket === 'failed' ? () => showFailure(t.id) : null,
+                            },
+                                h('span', { class: cx('w-3 shrink-0 text-center', { passed: 'text-emerald-500', failed: 'text-rose-500 dark:text-white', skipped: 'text-amber-500', pending: 'text-neutral-400' }[bucket]) }, glyph),
+                                h('span', { class: cx('flex-1 truncate', bucket === 'pending' ? 'text-neutral-400 dark:text-neutral-500' : 'text-neutral-900 dark:text-neutral-200') }, t.name,
+                                    t.status === 'todo' ? h('span', { class: 'text-amber-500' }, ' (todo)') : null,
+                                    t.message && bucket === 'skipped' ? h('span', { class: 'text-neutral-500' }, ` — ${t.message}`) : null),
+                                h('span', { class: 'hidden sm:block text-neutral-500' }, base(t.file)),
+                                h('span', { class: 'w-14 text-right text-neutral-500' }, dur(t.duration)));
+                        })),
+                });
+            }) : emptyState('Waiting for tests')));
+    }
+
+    function showFailure(id) {
+        ui.openFailures.add(id);
+        render();
+        const index = [...run.tests.values()].filter(isFailure).findIndex((t) => t.id === id);
+        $('failures').querySelectorAll(':scope > div > div:last-child > div')[index]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function renderLists() {
+        const slow = [...run.tests.values()].filter((t) => t.duration != null).sort((a, b) => b.duration - a.duration).slice(0, 10);
+        $('slowest').replaceChildren(keyValues('Slowest tests', slow.map((t) => [`${base(t.file)} › ${t.name}`, dur(t.duration), t.duration > 1000 ? 'text-rose-500' : t.duration > 300 ? 'text-amber-500' : '']), 'Nothing finished yet', false));
+
+        const { c, elapsed, eta } = timing();
+        const time = (ms) => ms ? new Date(ms).toLocaleTimeString('en-GB') : '–';
+        $('run').replaceChildren(keyValues('Run', run.status === 'waiting' ? [] : [
+            ['Status', run.status],
+            ['Started', time(run.startedAt)],
+            ['Finished', time(run.finishedAt)],
+            ['Elapsed', clock(elapsed)],
+            ['ETA', run.status === 'finished' ? '–' : eta == null ? '--:--:--' : clock(eta)],
+            ['Tests', `${c.done} / ${c.total}`],
+            ['Exit code', run.exitCode ?? '–', run.exitCode ? 'text-rose-500' : ''],
+            ['Run', run.runId ?? '–'],
+        ], connected ? 'Waiting for tests' : 'Server not reachable'));
+
+        renderRuns();
+    }
+
+    // Recent runs across the apps this viewer watches, as links that pin one run.
+    function renderRuns() {
+        const time = (s) => new Date(s * 1000).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        const link = (href, text, active) => h('a', { href, class: cx('truncate hover:underline decoration-neutral-400', active ? 'text-blue-500 dark:text-emerald-500' : 'text-neutral-900 dark:text-white') }, text);
+
+        $('runs').replaceChildren(h('div', { class: 'flex flex-col gap-3' },
+            h('div', { class: 'flex items-center gap-3' },
+                h('h2', { class: 'text-lg font-semibold text-neutral-900 dark:text-white' }, 'Recent runs'),
+                PINNED ? h('a', { href: '/', class: BUTTON + ' ml-auto' }, 'Follow the latest run') : h('span', { class: 'ml-auto text-sm text-neutral-500 dark:text-neutral-400' }, 'Following the latest run')),
+            h('div', { class: 'flex flex-col' }, runs.length ? runs.slice(0, 12).map((r) =>
+                h('div', { class: 'flex max-w-full items-baseline gap-2 h-10 text-sm font-mono' },
+                    h('div', { class: 'uppercase text-neutral-500 dark:text-neutral-400 shrink-0' }, r.app || 'run'),
+                    h('div', { class: 'min-w-6 grow h-3 border-b-2 border-dotted border-neutral-300 dark:border-white/20' }),
+                    h('div', { class: 'shrink-0 text-neutral-500 dark:text-neutral-400' }, time(r.modified)),
+                    link(`/?run=${encodeURIComponent(r.id)}`, r.id.split('/').pop().replace('.ndjson', ''), r.id === run.runId))) : emptyState('No runs recorded yet'))));
+    }
+
+    function render() {
+        renderTopbar();
+        renderHeader();
+        renderFailures();
+        renderAreas();
+        renderLists();
+    }
+
+    async function pollRuns() {
+        try { runs = await (await fetch('/runs', { cache: 'no-store' })).json(); } catch (error) { /* offline */ }
+        renderRuns();
+        setTimeout(pollRuns, 3000);
+    }
+
+    // Keep the clocks moving between polls.
+    setInterval(() => { renderHeader(); if (run.status === 'running') renderLists(); }, 1000);
+    render();
+    poll();
+    pollRuns();
+})();
+</script>
+</body>
+</html>
